@@ -41,6 +41,7 @@ FLAGS = {"USD": "🇺🇸", "EUR": "🇪🇺", "GBP": "🇬🇧", "JPY": "🇯�
 WEBHOOK = os.environ.get("DISCORD_WEBHOOK_URL", "")
 ROLE_ID = os.environ.get("NEWS_ROLE_ID", "").strip()
 TEST_MODE = os.environ.get("TEST_MODE", "").lower() == "true"
+TEST_PING = os.environ.get("TEST_PING", "").lower() == "true"   # Test mit @News-Ping
 
 FF_URLS = ["https://nfs.faireconomy.media/ff_calendar_thisweek.json",
            "https://nfs.faireconomy.media/ff_calendar_nextweek.json"]
@@ -266,7 +267,7 @@ def main() -> None:
         lines = "\n\n".join(event_line(e, with_date=True) for e in upcoming) or "Aktuell keine Termine im Feed."
         post([embed("✅  Test erfolgreich", COLOR_TEST,
                     "Der AxT Wirtschaftskalender ist verbunden.\n\n**Nächste wichtige Termine:**\n\n"
-                    + lines, ts=now)], ping=False)
+                    + lines, ts=now)], ping=TEST_PING)
         save_state(s)
         return
 
