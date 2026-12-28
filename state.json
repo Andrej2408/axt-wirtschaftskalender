@@ -1,0 +1,26 @@
+{
+ "reminded": [],
+ "daily_date": "",
+ "weekly_date": "",
+ "feed_fetched": "2026-12-28T10:59:27.881654+01:00",
+ "events": [
+  {
+   "key": "USD|FOMC Meeting Minutes|2026-12-30T14:00:00-05:00",
+   "title": "FOMC Meeting Minutes",
+   "country": "USD",
+   "when": "2026-12-30T20:00:00+01:00",
+   "forecast": "–",
+   "previous": "–",
+   "holiday": false
+  },
+  {
+   "key": "USD|Bank Holiday|2027-01-01T08:00:00-05:00",
+   "title": "Bank Holiday",
+   "country": "USD",
+   "when": "2027-01-01T14:00:00+01:00",
+   "forecast": "–",
+   "previous": "–",
+   "holiday": true
+  }
+ ]
+}
