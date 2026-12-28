@@ -1,0 +1,40 @@
+name: AxT Wirtschaftskalender
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"        # alle 5 Minuten (GitHub-Minimum)
+  workflow_dispatch:             # manuell starten ueber den Actions-Tab
+    inputs:
+      test:
+        description: "Testnachricht senden"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write                # noetig, um state.json zu speichern
+
+concurrency:
+  group: axt-news
+  cancel-in-progress: false
+
+jobs:
+  news:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Kalender pruefen und posten
+        run: python3 news.py
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          NEWS_ROLE_ID: ${{ secrets.NEWS_ROLE_ID }}
+          TEST_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.test }}
+
+      - name: Zustand speichern
+        if: always()
+        run: |
+          git config user.name "axt-news-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          [ -f state.json ] && git add state.json
+          git diff --cached --quiet || (git commit -m "Kalender-Zustand aktualisiert" && git push)
