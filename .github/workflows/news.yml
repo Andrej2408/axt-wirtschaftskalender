@@ -29,6 +29,7 @@ jobs:
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           NEWS_ROLE_ID: ${{ secrets.NEWS_ROLE_ID }}
+          LOGO_URL: ${{ secrets.LOGO_URL }}
           TEST_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.test }}
 
       - name: Zustand speichern
