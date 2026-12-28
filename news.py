@@ -48,8 +48,6 @@ FEED_REFRESH_MINUTES = 60          # Feed hoechstens 1x pro Stunde laden
 TZ = ZoneInfo("Europe/Berlin")
 STATE_FILE = Path(__file__).with_name("state.json")
 WEEKDAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
-DISCORD_LIMIT = 1900
-FOOTER = "⚠️ Rund um diese Termine kann der Markt stark schwanken. Keine Anlageberatung."
 
 
 # ---------------- Zustand (wird im Repo gespeichert) ----------------
@@ -118,7 +116,14 @@ def when(e) -> datetime:
     return datetime.fromisoformat(e["when"]).astimezone(TZ)
 
 
-# ---------------- Nachrichten ----------------
+# ---------------- Nachrichten (Discord-Embeds) ----------------
+
+COLOR_OVERVIEW = 0x2F6BFF          # AxT-Blau
+COLOR_ALERT = 0xE5383B             # Rot
+COLOR_TEST = 0x2ECC71              # Gruen
+FOOTER_TEXT = "AxT Trades · Daten: Forex Factory · Keine Anlageberatung"
+LOGO_URL = os.environ.get("LOGO_URL", "").strip()   # optional: Link zu deinem Wappen (PNG)
+
 
 def role() -> str:
     return f"<@&{ROLE_ID}>" if ROLE_ID else ""
@@ -130,57 +135,91 @@ def is_holiday(e) -> bool:
 
 def event_line(e, with_date: bool = False) -> str:
     ts = int(when(e).timestamp())
+    flag = FLAGS.get(e["country"], "🌐")
     if is_holiday(e):
         day = f"{WEEKDAYS[when(e).weekday()]}, {when(e):%d.%m.} · " if with_date else ""
-        return (f"🏦 {day}ganztägig · {FLAGS.get(e['country'], '🌐')} **{e['country']} · {e['title']}**\n"
+        return (f"🏦 {day}**ganztägig** · {flag} {e['country']} · **{e['title']}**\n"
                 f"　Banken geschlossen, geringe Liquidität möglich")
-    stamp = f"<t:{ts}:f>" if with_date else f"<t:{ts}:t>"   # f = Datum + Uhrzeit
-    return (f"🔴 {stamp} · {FLAGS.get(e['country'], '🌐')} **{e['country']} · {e['title']}**\n"
+    stamp = f"<t:{ts}:f>" if with_date else f"<t:{ts}:t>"
+    return (f"🔴 **{stamp}** · {flag} {e['country']} · **{e['title']}**\n"
             f"　Prognose: `{e['forecast']}` · Vorher: `{e['previous']}`")
 
 
-def split_messages(header: str, blocks: list) -> list:
-    msgs, cur = [], header
-    for b in blocks + [FOOTER]:
-        if len(cur) + len(b) + 2 > DISCORD_LIMIT:
-            msgs.append(cur)
+def embed(title: str, color: int, description: str = "", fields=None, ts=None) -> dict:
+    em = {"title": title, "color": color, "description": description[:4096],
+          "footer": {"text": FOOTER_TEXT}}
+    if LOGO_URL:
+        em["footer"]["icon_url"] = LOGO_URL
+        em["thumbnail"] = {"url": LOGO_URL}
+    if fields:
+        em["fields"] = fields
+    if ts:
+        em["timestamp"] = ts.astimezone(ZoneInfo("UTC")).isoformat()
+    return em
+
+
+def chunk_lines(lines: list, limit: int) -> list:
+    """Teilt Zeilen in Bloecke, die unter das Discord-Limit passen."""
+    out, cur = [], ""
+    for ln in lines:
+        if cur and len(cur) + len(ln) + 1 > limit:
+            out.append(cur)
             cur = ""
-        cur += ("\n\n" if cur else "") + b
-    msgs.append(cur)
-    return msgs
+        cur += ("\n" if cur else "") + ln
+    if cur:
+        out.append(cur)
+    return out
 
 
-def daily_messages(evs: list) -> list:
+def daily_embeds(evs: list, now: datetime) -> list:
     d = when(evs[0])
-    header = f"📅 **Wichtige News heute · {WEEKDAYS[d.weekday()]}, {d:%d.%m.}** {role()}"
-    return split_messages(header, [event_line(e) for e in evs])
+    desc = f"**{WEEKDAYS[d.weekday()]}, {d:%d.%m.%Y}**\n\n" + "\n\n".join(event_line(e) for e in evs)
+    desc += "\n\n⚠️ Rund um diese Termine kann der Markt stark schwanken."
+    return [embed("📅  Wichtige News heute", COLOR_OVERVIEW, desc, ts=now)]
 
 
-def weekly_messages(evs: list) -> list:
+def weekly_embeds(evs: list, now: datetime) -> list:
     first, last = when(evs[0]), when(evs[-1])
-    header = (f"🗓️ **Wichtige News der Woche · {first:%d.%m.} – {last:%d.%m.}** {role()}\n"
-              f"Alle wichtigen Termine auf einen Blick. Alerts kommen ca. {REMINDER_MINUTES} Min vorher.")
     by_day = {}
     for e in evs:
         by_day.setdefault(when(e).date(), []).append(e)
-    blocks = [f"**━━ {WEEKDAYS[d.weekday()]}, {d:%d.%m.} ━━**\n" + "\n".join(event_line(e) for e in es)
-              for d, es in by_day.items()]
-    return split_messages(header, blocks)
+    fields = []
+    for d, es in by_day.items():
+        parts = chunk_lines([event_line(e) for e in es], 1000)
+        for i, part in enumerate(parts):
+            name = f"━━  {WEEKDAYS[d.weekday()]}, {d:%d.%m.}  ━━" if i == 0 else "\u200b"
+            fields.append({"name": name, "value": part, "inline": False})
+    desc = (f"**{first:%d.%m.} – {last:%d.%m.%Y}**\n"
+            f"Alle wichtigen USD-Termine auf einen Blick.\n"
+            f"Alerts kommen ca. {REMINDER_MINUTES} Min vor jeder Red-Folder-News.")
+    # max. 25 Felder pro Embed
+    embeds = []
+    for i in range(0, len(fields), 25):
+        title = "🗓️  Wichtige News der Woche" if i == 0 else "🗓️  Fortsetzung"
+        embeds.append(embed(title, COLOR_OVERVIEW, desc if i == 0 else "", fields[i:i + 25],
+                            ts=now))
+    return embeds
 
 
-def reminder_message(e) -> str:
+def reminder_embed(e, now: datetime) -> dict:
     ts = int(when(e).timestamp())
-    return (f"🚨 {role()} **Red Folder News <t:{ts}:R>**\n\n"
-            f"{FLAGS.get(e['country'], '🌐')} **{e['country']} · {e['title']}** um <t:{ts}:t>\n"
-            f"Prognose: `{e['forecast']}` · Vorher: `{e['previous']}`")
+    flag = FLAGS.get(e["country"], "🌐")
+    desc = (f"**{flag} {e['country']} · {e['title']}**\n"
+            f"🕒 **<t:{ts}:t> Uhr** · <t:{ts}:R>")
+    fields = [{"name": "Prognose", "value": f"`{e['forecast']}`", "inline": True},
+              {"name": "Vorher", "value": f"`{e['previous']}`", "inline": True}]
+    return embed("🚨  Red Folder News", COLOR_ALERT, desc, fields, ts=now)
 
 
-def post(content: str, ping: bool = True) -> None:
+def post(embeds: list, ping: bool = True) -> None:
+    content = role() if (ping and ROLE_ID) else ""
     if not WEBHOOK:
-        print("[Discord] DISCORD_WEBHOOK_URL fehlt – Nachricht nur angezeigt:\n" + content)
+        print("[Discord] DISCORD_WEBHOOK_URL fehlt – Nachricht nur angezeigt:\n"
+              + json.dumps({"content": content, "embeds": embeds}, ensure_ascii=False, indent=1))
         return
     mentions = {"parse": [], "roles": [ROLE_ID] if (ping and ROLE_ID) else []}
-    body = json.dumps({"content": content, "allowed_mentions": mentions}).encode()
+    body = json.dumps({"content": content, "embeds": embeds[:10],
+                       "allowed_mentions": mentions}).encode()
     req = urllib.request.Request(WEBHOOK, data=body, method="POST",
                                  headers={"Content-Type": "application/json",
                                           "User-Agent": "AxT-News/1.0"})
@@ -193,13 +232,9 @@ def post(content: str, ping: bool = True) -> None:
             if exc.code == 429:          # Discord-Rate-Limit: kurz warten
                 time.sleep(3)
                 continue
+            print(f"[Discord] Fehler {exc.code}: {exc.read().decode(errors='ignore')}")
             raise
     raise RuntimeError("Discord hat die Nachricht mehrfach abgelehnt.")
-
-
-def post_all(messages: list) -> None:
-    for i, m in enumerate(messages):
-        post(m, ping=(i == 0))           # nur die erste Nachricht pingt
 
 
 def due(now: datetime, hm: tuple) -> bool:
@@ -227,11 +262,11 @@ def main() -> None:
     events = s["events"]
 
     if TEST_MODE:
-        post("✅ **Test:** Der AxT Wirtschaftskalender ist verbunden.", ping=False)
         upcoming = [e for e in events if when(e) > now][:8]
-        if upcoming:
-            post_all(split_messages("🧪 **Test · nächste wichtige Termine:**",
-                                    [event_line(e, with_date=True) for e in upcoming]))
+        lines = "\n\n".join(event_line(e, with_date=True) for e in upcoming) or "Aktuell keine Termine im Feed."
+        post([embed("✅  Test erfolgreich", COLOR_TEST,
+                    "Der AxT Wirtschaftskalender ist verbunden.\n\n**Nächste wichtige Termine:**\n\n"
+                    + lines, ts=now)], ping=False)
         save_state(s)
         return
 
@@ -239,7 +274,7 @@ def main() -> None:
     if weekly_due:
         week = [e for e in events if now < when(e) <= now + timedelta(days=7)]
         if week:
-            post_all(weekly_messages(week))
+            post(weekly_embeds(week, now))
             s["weekly_date"] = today
         else:
             print("[Woche] Noch keine Termine fuer die kommende Woche – neuer Versuch spaeter.")
@@ -249,7 +284,7 @@ def main() -> None:
         todays = [e for e in events if when(e).date() == now.date()
                   and (when(e) > now or is_holiday(e))]
         if todays:
-            post_all(daily_messages(todays))
+            post(daily_embeds(todays, now))
         s["daily_date"] = today
 
     # 3) Alert ca. 30 Min vor jeder Red-Folder-News
@@ -258,7 +293,7 @@ def main() -> None:
         if is_holiday(e):
             continue                     # Feiertage: kein 30-Min-Alert
         if timedelta(0) < lead <= timedelta(minutes=REMINDER_MINUTES) and e["key"] not in s["reminded"]:
-            post(reminder_message(e))
+            post([reminder_embed(e, now)])
             s["reminded"].append(e["key"])
 
     save_state(s)
