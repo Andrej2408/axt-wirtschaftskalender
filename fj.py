@@ -1,0 +1,165 @@
+"""
+AxT News Radar – wichtige Schlagzeilen von FinancialJuice in Discord.
+
+Laeuft bei jedem Takt (alle 5 Min) direkt nach news.py:
+  - liest den RSS-Feed von FinancialJuice
+  - filtert auf wichtige Meldungen (Stichwortliste unten)
+  - postet neue Treffer ueber einen eigenen Discord-Webhook
+  - merkt sich alles in fj_state.json, damit nichts doppelt kommt
+
+Beim allerersten Lauf werden die aktuellen Meldungen nur gemerkt, nicht gepostet
+(sonst kaeme auf einen Schlag eine ganze Liste alter Meldungen).
+"""
+
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
+from datetime import datetime
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+# ------------------------------------------------------------
+# EINSTELLUNGEN
+# ------------------------------------------------------------
+# Nur Schlagzeilen mit einem dieser Begriffe werden gepostet (Gross/klein egal).
+KEYWORDS = [
+    "CPI", "PPI", "PCE", "Non-Farm", "Nonfarm", "NFP", "Payrolls", "Unemployment Rate",
+    "Jobless Claims", "FOMC", "Fed ", "Federal Reserve", "Powell", "Rate Decision",
+    "Interest Rate", "Rate Cut", "Rate Hike", "GDP", "ISM", "Retail Sales",
+    "JOLTS", "Core ", "Inflation", "Treasury", "Tariff", "Trump", "Breaking",
+]
+PING_ROLE = False                  # True = @News-Ping bei jeder Meldung erwaehnen
+MAX_POSTS_PER_RUN = 5              # Schutz vor Spam, falls viele Meldungen auf einmal kommen
+
+FEED_URL = os.environ.get("FJ_FEED_URL", "").strip() or "https://www.financialjuice.com/feed.ashx?xy=rss"
+
+# ------------------------------------------------------------
+# AB HIER NICHTS AENDERN NOETIG
+# ------------------------------------------------------------
+WEBHOOK = os.environ.get("DISCORD_WEBHOOK_FJ", "").strip()
+ROLE_ID = re.sub(r"\D", "", os.environ.get("NEWS_ROLE_ID", ""))
+LOGO_URL = os.environ.get("LOGO_URL", "").strip()
+TZ = ZoneInfo("Europe/Berlin")
+STATE_FILE = Path(__file__).with_name("fj_state.json")
+COLOR = 0x2F6BFF
+KEY_RE = re.compile("|".join(re.escape(k.strip()) for k in KEYWORDS), re.IGNORECASE)
+
+
+def load_state() -> dict:
+    try:
+        s = json.loads(STATE_FILE.read_text())
+    except (OSError, ValueError):
+        s = {}
+    s.setdefault("seen", [])
+    s.setdefault("initialized", False)
+    return s
+
+
+def save_state(s: dict) -> None:
+    s["seen"] = s["seen"][-500:]
+    STATE_FILE.write_text(json.dumps(s, ensure_ascii=False, indent=1))
+
+
+def fetch_items():
+    req = urllib.request.Request(FEED_URL, headers={"User-Agent": "AxT-NewsRadar/1.0"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        root = ET.fromstring(r.read())
+    items = []
+    for it in root.iter("item"):
+        title = (it.findtext("title") or "").strip()
+        link = (it.findtext("link") or "").strip()
+        guid = (it.findtext("guid") or link or title).strip()
+        pub = it.findtext("pubDate")
+        try:
+            when = parsedate_to_datetime(pub).astimezone(TZ) if pub else None
+        except (TypeError, ValueError):
+            when = None
+        title = re.sub(r"^FinancialJuice:\s*", "", title)
+        if title:
+            items.append({"id": guid, "title": title, "link": link, "when": when})
+    items.sort(key=lambda x: x["when"] or datetime.min.replace(tzinfo=TZ))
+    return items
+
+
+def post(item) -> None:
+    ping = PING_ROLE and ROLE_ID
+    em = {
+        "title": "📡  AxT News Radar",
+        "description": f"**{item['title'][:3500]}**",
+        "color": COLOR,
+        "footer": {"text": "Quelle: FinancialJuice · Keine Anlageberatung"},
+    }
+    if item["link"]:
+        em["url"] = item["link"]
+    if item["when"]:
+        em["timestamp"] = item["when"].astimezone(ZoneInfo("UTC")).isoformat()
+    if LOGO_URL:
+        em["footer"]["icon_url"] = LOGO_URL
+    body = json.dumps({"content": f"<@&{ROLE_ID}>" if ping else "", "embeds": [em],
+                       "allowed_mentions": {"parse": [], "roles": [ROLE_ID] if ping else []}}).encode()
+    req = urllib.request.Request(WEBHOOK, data=body, method="POST",
+                                 headers={"Content-Type": "application/json", "User-Agent": "AxT-NewsRadar/1.0"})
+    for _ in range(3):
+        try:
+            urllib.request.urlopen(req, timeout=20).close()
+            time.sleep(1)
+            return
+        except urllib.error.HTTPError as exc:
+            if exc.code == 429:
+                time.sleep(3)
+                continue
+            raise
+
+
+def main() -> None:
+    s = load_state()
+    if not WEBHOOK:
+        print("[Radar] DISCORD_WEBHOOK_FJ fehlt – News Radar ist aus.")
+        s["status"] = "kein Webhook hinterlegt"
+        save_state(s)
+        return
+    try:
+        items = fetch_items()
+    except Exception as exc:
+        print(f"[Radar] Feed nicht geladen: {exc}")
+        s["status"] = f"Feed-Fehler: {str(exc)[:120]}"
+        save_state(s)
+        return
+
+    seen = set(s["seen"])
+    new = [i for i in items if i["id"] not in seen]
+    s["status"] = f"ok – {len(items)} Meldungen im Feed"
+
+    if not s["initialized"]:
+        s["seen"] += [i["id"] for i in new]          # erster Lauf: nur merken
+        s["initialized"] = True
+        print(f"[Radar] Erster Lauf: {len(new)} Meldungen gemerkt, nichts gepostet.")
+        save_state(s)
+        return
+
+    hits = [i for i in new if KEY_RE.search(i["title"])]
+    for i in new:                                     # alles Neue merken, auch ohne Treffer
+        if i not in hits:
+            s["seen"].append(i["id"])
+    for i in hits[-MAX_POSTS_PER_RUN:]:
+        post(i)
+        s["seen"].append(i["id"])
+        save_state(s)                                 # sofort merken -> nie doppelt
+    for i in hits[:-MAX_POSTS_PER_RUN]:              # Ueberschuss nur merken
+        s["seen"].append(i["id"])
+    print(f"[Radar] {len(new)} neu, {min(len(hits), MAX_POSTS_PER_RUN)} gepostet.")
+    save_state(s)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        print(f"[Radar] Fehler: {exc}")
+        sys.exit(1)
