@@ -28,13 +28,33 @@ from zoneinfo import ZoneInfo
 # ------------------------------------------------------------
 # EINSTELLUNGEN
 # ------------------------------------------------------------
-# Nur Schlagzeilen mit einem dieser Begriffe werden gepostet (Gross/klein egal).
-KEYWORDS = [
-    "CPI", "PPI", "PCE", "Non-Farm", "Nonfarm", "NFP", "Payrolls", "Unemployment Rate",
-    "Jobless Claims", "FOMC", "Fed ", "Federal Reserve", "Powell", "Rate Decision",
-    "Interest Rate", "Rate Cut", "Rate Hike", "GDP", "ISM", "Retail Sales",
-    "JOLTS", "Core ", "Inflation", "Treasury", "Tariff", "Trump", "Breaking",
+# 1) Politik / Sonstiges: wird IMMER gepostet (egal welches Land)
+ALWAYS_KEYWORDS = ["Treasury", "Tariff", "Trump", "Breaking"]
+
+# 2) Inflation, Arbeitsmarkt, Notenbank, Konjunktur: nur wenn USA oder Deutschland betroffen
+MACRO_KEYWORDS = [
+    "CPI", "PPI", "PCE", "Core ", "Inflation",
+    "Non-Farm", "Nonfarm", "NFP", "Payrolls", "Unemployment", "Jobless Claims", "JOLTS",
+    "FOMC", "Fed ", "Fed's", "Federal Reserve", "Powell", "Rate Decision", "Interest Rate",
+    "Rate Cut", "Rate Hike", "GDP", "ISM", "Retail Sales",
+    "Ifo", "ZEW", "Bundesbank", "HCOB", "PMI",
 ]
+US_DE_MARKERS = [
+    "US ", "U.S.", "USA", "United States", "American", "Fed ", "Fed's", "FOMC", "Federal Reserve",
+    "Powell", "White House", "Treasury", "Wall Street", "ISM", "JOLTS", "Non-Farm", "Nonfarm", "NFP",
+    "Germany", "German", "Bundesbank", "Ifo", "ZEW", "Berlin", "Merz", "DAX", "Bund ",
+]
+
+# 3) Red Folder: Datenveroeffentlichungen ("Actual ...") zu High-Impact-Terminen aus dem
+#    Forex-Factory-Kalender werden IMMER gepostet und rot markiert – egal welches Land.
+#    (Der kostenlose FinancialJuice-Feed enthaelt keine eigene Rot-Markierung.)
+RED_WINDOW_MIN = 15                # Meldung muss so nah am Termin liegen (Minuten)
+FF_COUNTRY_WORDS = {
+    "USD": ["US ", "U.S.", "United States"], "EUR": ["Eurozone", "Euro Zone", "EU ", "German", "France", "French", "Italy", "Italian", "Spain", "Spanish", "ECB"],
+    "GBP": ["UK ", "U.K.", "Britain", "British", "BoE"], "JPY": ["Japan", "BoJ"], "CAD": ["Canada", "Canadian", "BoC"],
+    "AUD": ["Australia", "RBA"], "NZD": ["New Zealand", "RBNZ"], "CHF": ["Swiss", "Switzerland", "SNB"],
+    "CNY": ["China", "Chinese", "PBoC"],
+}
 PING_ROLE = False                  # True = @News-Ping bei jeder Meldung erwaehnen
 MAX_POSTS_PER_RUN = 5              # Schutz vor Spam, falls viele Meldungen auf einmal kommen
 TRANSLATE = True                   # Schlagzeilen automatisch ins Deutsche uebersetzen
@@ -54,7 +74,56 @@ LOGO_URL = os.environ.get("LOGO_URL", "").strip()
 TZ = ZoneInfo("Europe/Berlin")
 STATE_FILE = Path(__file__).with_name("fj_state.json")
 COLOR = 0x2F6BFF
-KEY_RE = re.compile("|".join(re.escape(k.strip()) for k in KEYWORDS), re.IGNORECASE)
+COLOR_RED = 0xE5383B
+CAL_STATE = Path(__file__).with_name("state.json")
+
+
+def _re(words, ci=True):
+    return re.compile("|".join(re.escape(w) for w in words), re.IGNORECASE if ci else 0)
+
+
+ALWAYS_RE = _re(ALWAYS_KEYWORDS)
+MACRO_RE = _re(MACRO_KEYWORDS)
+USDE_RE = re.compile("|".join(re.escape(w) for w in US_DE_MARKERS))   # Gross/klein beachten (z. B. "US ")
+
+
+def red_events():
+    """High-Impact-Termine (alle Waehrungen) aus dem Wirtschaftskalender (state.json)."""
+    try:
+        data = json.loads(CAL_STATE.read_text())
+    except (OSError, ValueError):
+        return []
+    out = []
+    for e in data.get("all_red", []):
+        try:
+            out.append((e["country"], datetime.fromisoformat(e["date"]).astimezone(TZ)))
+        except (KeyError, ValueError):
+            pass
+    return out
+
+
+def is_red(item, reds) -> bool:
+    """Datenmeldung ('Actual') kurz nach einem High-Impact-Termin des passenden Landes."""
+    if "actual" not in item["title"].lower() or not item["when"]:
+        return False
+    for cur, t in reds:
+        if abs((item["when"] - t).total_seconds()) <= RED_WINDOW_MIN * 60:
+            words = FF_COUNTRY_WORDS.get(cur, [])
+            if any(w.lower() in item["title"].lower() for w in words):
+                return True
+    return False
+
+
+def classify(item, reds):
+    """Gibt 'red', 'normal' oder None (nicht posten) zurueck."""
+    t = item["title"]
+    if is_red(item, reds) or re.search(r"\bbreaking\b", t, re.IGNORECASE):
+        return "red"
+    if ALWAYS_RE.search(t):
+        return "normal"
+    if MACRO_RE.search(t) and USDE_RE.search(t):
+        return "normal"
+    return None
 
 
 def load_state() -> dict:
@@ -74,8 +143,16 @@ def save_state(s: dict) -> None:
 
 def fetch_items():
     req = urllib.request.Request(FEED_URL, headers={"User-Agent": "AxT-NewsRadar/1.0"})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        raw = r.read()
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                raw = r.read()
+            break
+        except urllib.error.HTTPError as exc:
+            if exc.code == 429 and attempt < 2:        # kurz zu viele Abrufe: warten, erneut
+                time.sleep(20)
+                continue
+            raise
     if os.environ.get("FJ_DEBUG", "").lower() == "true":
         Path(__file__).with_name("fj_debug.txt").write_bytes(raw[:8000])
     root = ET.fromstring(raw)
@@ -128,7 +205,7 @@ def translate(text: str):
     return text, None                              # 3) Original, wenn nichts klappt
 
 
-def post(item, test: bool = False) -> None:
+def post(item, test: bool = False, red: bool = False) -> None:
     ping = PING_ROLE and ROLE_ID and not test
     de, engine = translate(item["title"])
     desc = f"**{de[:3000]}**"
@@ -138,9 +215,9 @@ def post(item, test: bool = False) -> None:
     if engine:
         foot += f" · maschinell übersetzt ({engine})"
     em = {
-        "title": "🧪  Test · AxT News Radar" if test else "📡  AxT News Radar",
+        "title": ("🧪  Test · " if test else "") + ("🔴  AxT News Radar · Red Folder" if red else "📡  AxT News Radar"),
         "description": desc,
-        "color": COLOR,
+        "color": COLOR_RED if red else COLOR,
         "footer": {"text": foot + " · Keine Anlageberatung"},
     }
     if item["link"]:
@@ -186,13 +263,15 @@ def main() -> None:
         save_state(s)
         return
     s.pop("beispiel", None)
-    if TEST:                                          # Testmeldung: neueste wichtige Meldung erneut zeigen
-        hits_all = [i for i in items if KEY_RE.search(i["title"])]
-        pick = (hits_all or items)[-1:]
-        for i in pick:
-            post(i, test=True)
-        print(f"[Radar] Testmeldung gesendet: {pick[0]['title'] if pick else '-'}")
-        s["letzter_test"] = pick[0]["title"] if pick else ""
+    reds = red_events()
+    if TEST:                                          # Testmeldung: neueste passende Meldung erneut zeigen
+        hits_all = [(i, classify(i, reds)) for i in items]
+        hits_all = [(i, c) for i, c in hits_all if c]
+        pick = hits_all[-1:] or [(items[-1], None)] if items else []
+        for i, c in pick:
+            post(i, test=True, red=(c == "red"))
+        print("[Radar] Testmeldung gesendet")
+        s["letzter_test"] = f"{pick[0][0]['title']} [{pick[0][1]}]" if pick else ""
         save_state(s)
         return
     seen = set(s["seen"])
@@ -206,15 +285,16 @@ def main() -> None:
         save_state(s)
         return
 
-    hits = [i for i in new if KEY_RE.search(i["title"])]
-    for i in new:                                     # alles Neue merken, auch ohne Treffer
-        if i not in hits:
+    classified = [(i, classify(i, reds)) for i in new]
+    hits = [(i, c) for i, c in classified if c]
+    for i, c in classified:                           # alles Neue ohne Treffer nur merken
+        if not c:
             s["seen"].append(i["id"])
-    for i in hits[-MAX_POSTS_PER_RUN:]:
-        post(i)
+    for i, c in hits[-MAX_POSTS_PER_RUN:]:
+        post(i, red=(c == "red"))
         s["seen"].append(i["id"])
         save_state(s)                                 # sofort merken -> nie doppelt
-    for i in hits[:-MAX_POSTS_PER_RUN]:              # Ueberschuss nur merken
+    for i, c in hits[:-MAX_POSTS_PER_RUN]:           # Ueberschuss nur merken
         s["seen"].append(i["id"])
     print(f"[Radar] {len(new)} neu, {min(len(hits), MAX_POSTS_PER_RUN)} gepostet.")
     save_state(s)
