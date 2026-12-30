@@ -270,6 +270,8 @@ def main() -> None:
         pick = hits_all[-1:] or [(items[-1], None)] if items else []
         for i, c in pick:
             post(i, test=True, red=(c == "red"))
+            if c != "red":                            # zusaetzlich zeigen, wie Red Folder aussieht
+                post(i, test=True, red=True)
         print("[Radar] Testmeldung gesendet")
         s["letzter_test"] = f"{pick[0][0]['title']} [{pick[0][1]}]" if pick else ""
         save_state(s)
