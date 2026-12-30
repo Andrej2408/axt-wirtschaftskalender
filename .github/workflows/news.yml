@@ -44,6 +44,7 @@ jobs:
         run: python3 fj.py
         env:
           DISCORD_WEBHOOK_FJ: ${{ secrets.DISCORD_WEBHOOK_FJ }}
+          DEEPL_API_KEY: ${{ secrets.DEEPL_API_KEY }}
           NEWS_ROLE_ID: ${{ secrets.NEWS_ROLE_ID }}
           LOGO_URL: ${{ secrets.LOGO_URL }}
 

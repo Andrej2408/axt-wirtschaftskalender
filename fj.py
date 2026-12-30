@@ -17,6 +17,7 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime
@@ -36,6 +37,8 @@ KEYWORDS = [
 ]
 PING_ROLE = False                  # True = @News-Ping bei jeder Meldung erwaehnen
 MAX_POSTS_PER_RUN = 5              # Schutz vor Spam, falls viele Meldungen auf einmal kommen
+TRANSLATE = True                   # Schlagzeilen automatisch ins Deutsche uebersetzen
+SHOW_ORIGINAL = True               # englisches Original klein darunter anzeigen
 
 FEED_URL = os.environ.get("FJ_FEED_URL", "").strip() or "https://www.financialjuice.com/feed.ashx?xy=rss"
 
@@ -43,6 +46,7 @@ FEED_URL = os.environ.get("FJ_FEED_URL", "").strip() or "https://www.financialju
 # AB HIER NICHTS AENDERN NOETIG
 # ------------------------------------------------------------
 WEBHOOK = os.environ.get("DISCORD_WEBHOOK_FJ", "").strip()
+DEEPL_KEY = os.environ.get("DEEPL_API_KEY", "").strip()
 ROLE_ID = re.sub(r"\D", "", os.environ.get("NEWS_ROLE_ID", ""))
 LOGO_URL = os.environ.get("LOGO_URL", "").strip()
 TZ = ZoneInfo("Europe/Berlin")
@@ -87,13 +91,49 @@ def fetch_items():
     return items
 
 
+def translate(text: str):
+    """Gibt (deutscher Text, Dienst) zurueck. Faellt bei Problemen auf das Original zurueck."""
+    if not TRANSLATE:
+        return text, None
+    if DEEPL_KEY:                                  # 1) DeepL (beste Qualitaet, kostenloser API-Plan)
+        host = "api-free.deepl.com" if DEEPL_KEY.endswith(":fx") else "api.deepl.com"
+        try:
+            body = json.dumps({"text": [text], "source_lang": "EN", "target_lang": "DE"}).encode()
+            req = urllib.request.Request(f"https://{host}/v2/translate", data=body, method="POST",
+                                         headers={"Authorization": f"DeepL-Auth-Key {DEEPL_KEY}",
+                                                  "Content-Type": "application/json", "User-Agent": "AxT-NewsRadar/1.0"})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                return json.loads(r.read())["translations"][0]["text"], "DeepL"
+        except Exception as exc:
+            print(f"[Radar] DeepL-Fehler, nutze Ersatz: {exc}")
+    try:                                           # 2) MyMemory (ohne Konto, mit Tageslimit)
+        q = urllib.parse.urlencode({"q": text[:480], "langpair": "en|de"})
+        req = urllib.request.Request(f"https://api.mymemory.translated.net/get?{q}",
+                                     headers={"User-Agent": "AxT-NewsRadar/1.0"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            data = json.loads(r.read())
+        de = (data.get("responseData") or {}).get("translatedText") or ""
+        if data.get("responseStatus") == 200 and de and "MYMEMORY WARNING" not in de.upper():
+            return de, "MyMemory"
+    except Exception as exc:
+        print(f"[Radar] Uebersetzung fehlgeschlagen: {exc}")
+    return text, None                              # 3) Original, wenn nichts klappt
+
+
 def post(item) -> None:
     ping = PING_ROLE and ROLE_ID
+    de, engine = translate(item["title"])
+    desc = f"**{de[:3000]}**"
+    if engine and SHOW_ORIGINAL and de.strip().lower() != item["title"].strip().lower():
+        desc += f"\n\n🇬🇧 *{item['title'][:900]}*"
+    foot = "Quelle: FinancialJuice"
+    if engine:
+        foot += f" · maschinell übersetzt ({engine})"
     em = {
         "title": "📡  AxT News Radar",
-        "description": f"**{item['title'][:3500]}**",
+        "description": desc,
         "color": COLOR,
-        "footer": {"text": "Quelle: FinancialJuice · Keine Anlageberatung"},
+        "footer": {"text": foot + " · Keine Anlageberatung"},
     }
     if item["link"]:
         em["url"] = item["link"]
@@ -131,6 +171,10 @@ def main() -> None:
         print(f"[Radar] DISCORD_WEBHOOK_FJ fehlt – Feed ok ({len(items)} Meldungen), nichts gepostet.")
         s["status"] = f"kein Webhook hinterlegt – Feed ok, {len(items)} Meldungen"
         s["beispiel"] = [i["title"] for i in items[-3:]]
+        if items and not s.get("uebersetzung_getestet"):
+            de, engine = translate(items[-1]["title"])
+            s["beispiel_de"] = f"{de} [{engine or 'keine Uebersetzung'}]"
+            s["uebersetzung_getestet"] = True
         save_state(s)
         return
     s.pop("beispiel", None)
