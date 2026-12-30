@@ -75,7 +75,10 @@ def save_state(s: dict) -> None:
 def fetch_items():
     req = urllib.request.Request(FEED_URL, headers={"User-Agent": "AxT-NewsRadar/1.0"})
     with urllib.request.urlopen(req, timeout=20) as r:
-        root = ET.fromstring(r.read())
+        raw = r.read()
+    if os.environ.get("FJ_DEBUG", "").lower() == "true":
+        Path(__file__).with_name("fj_debug.txt").write_bytes(raw[:8000])
+    root = ET.fromstring(raw)
     items = []
     for it in root.iter("item"):
         title = (it.findtext("title") or "").strip()

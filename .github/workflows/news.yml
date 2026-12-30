@@ -47,20 +47,16 @@ jobs:
           DEEPL_API_KEY: ${{ secrets.DEEPL_API_KEY }}
           MYMEMORY_EMAIL: ${{ secrets.MYMEMORY_EMAIL }}
           FJ_TEST: ${{ github.event.action == 'radar_test' }}
+          FJ_DEBUG: ${{ github.event.action == 'radar_debug' }}
           NEWS_ROLE_ID: ${{ secrets.NEWS_ROLE_ID }}
           LOGO_URL: ${{ secrets.LOGO_URL }}
-
-      - name: Feed-Diagnose
-        if: github.event.action == 'radar_debug'
-        continue-on-error: true
-        run: python3 fj_debug.py && git add fj_debug.txt
 
       - name: Zustand speichern
         if: always()
         run: |
           git config user.name "axt-news-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for f in state.json fj_state.json; do if [ -f "$f" ]; then git add "$f"; fi; done
+          for f in state.json fj_state.json fj_debug.txt; do if [ -f "$f" ]; then git add "$f"; fi; done
           git diff --cached --quiet && exit 0
           git commit -q -m "Kalender-Zustand aktualisiert"
           for i in 1 2 3; do
