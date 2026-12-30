@@ -2,13 +2,11 @@ name: AxT Wirtschaftskalender
 
 on:
   schedule:
-    - cron: "*/5 * * * *"        # alle 5 Minuten (GitHub-Minimum)
-  workflow_dispatch:             # manuell starten ueber den Actions-Tab
+    - cron: "3-58/5 * * * *"     # Reserve: alle 5 Min (GitHub startet das oft nur sporadisch)
+  repository_dispatch:           # Haupt-Takt: cron-job.org stoesst alle 5 Min an
+    types: [tick]
+  workflow_dispatch:             # manuell starten = Testnachricht
     inputs:
-      test:
-        description: "Testnachricht senden"
-        type: boolean
-        default: true
       ping:
         description: "Beim Test @News-Ping erwähnen"
         type: boolean
@@ -26,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Kalender pruefen und posten
         run: python3 news.py
@@ -34,7 +32,7 @@ jobs:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           NEWS_ROLE_ID: ${{ secrets.NEWS_ROLE_ID }}
           LOGO_URL: ${{ secrets.LOGO_URL }}
-          TEST_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.test }}
+          TEST_MODE: ${{ github.event_name == 'workflow_dispatch' }}
           TEST_PING: ${{ github.event_name == 'workflow_dispatch' && inputs.ping }}
 
       - name: Zustand speichern

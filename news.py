@@ -11,6 +11,7 @@ Nur Python-Standardbibliothek, nichts zu installieren.
 """
 
 import json
+import re
 import os
 import sys
 import time
@@ -30,7 +31,7 @@ REMINDER_MINUTES = 30              # Alert so viele Minuten vorher
 DAILY_TIME = (6, 0)                # Tagesuebersicht 06:00
 WEEKLY_DAY = 6                     # 0 = Montag ... 6 = Sonntag
 WEEKLY_TIME = (20, 0)              # Wochenuebersicht Sonntag 20:00
-CATCH_UP_MINUTES = 120             # Uebersicht hoechstens so viel spaeter nachholen
+CATCH_UP_MINUTES = 240             # Uebersicht hoechstens so viel spaeter nachholen (Sicherheitsnetz)
 
 FLAGS = {"USD": "🇺🇸", "EUR": "🇪🇺", "GBP": "🇬🇧", "JPY": "🇯🇵", "CHF": "🇨🇭",
          "CAD": "🇨🇦", "AUD": "🇦🇺", "NZD": "🇳🇿", "CNY": "🇨🇳"}
@@ -39,7 +40,11 @@ FLAGS = {"USD": "🇺🇸", "EUR": "🇪🇺", "GBP": "🇬🇧", "JPY": "🇯�
 # AB HIER NICHTS AENDERN NOETIG
 # ------------------------------------------------------------
 WEBHOOK = os.environ.get("DISCORD_WEBHOOK_URL", "")
-ROLE_ID = os.environ.get("NEWS_ROLE_ID", "").strip()
+_ROLE_RAW = os.environ.get("NEWS_ROLE_ID", "")
+ROLE_ID = re.sub(r"\D", "", _ROLE_RAW)          # nur Ziffern, z. B. aus "<@&123>" -> "123"
+if _ROLE_RAW.strip() and not (17 <= len(ROLE_ID) <= 20):
+    print(f"[Warnung] NEWS_ROLE_ID sieht falsch aus ({len(ROLE_ID)} Ziffern) – Ping wird weggelassen.")
+    ROLE_ID = ""
 TEST_MODE = os.environ.get("TEST_MODE", "").lower() == "true"
 TEST_PING = os.environ.get("TEST_PING", "").lower() == "true"   # Test mit @News-Ping
 
