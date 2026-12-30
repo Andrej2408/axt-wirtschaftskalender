@@ -52,15 +52,15 @@ jobs:
         run: |
           git config user.name "axt-news-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for f in state.json fj_state.json; do [ -f "$f" ] && git add "$f"; done
+          for f in state.json fj_state.json; do if [ -f "$f" ]; then git add "$f"; fi; done
           git diff --cached --quiet && exit 0
           git commit -q -m "Kalender-Zustand aktualisiert"
           for i in 1 2 3; do
             git push -q && exit 0
             # Push abgelehnt (anderer Commit dazwischen): auf neuesten Stand setzen, eigenen Zustand behalten
-            for f in state.json fj_state.json; do [ -f "$f" ] && cp "$f" "/tmp/$f"; done
+            for f in state.json fj_state.json; do if [ -f "$f" ]; then cp "$f" "/tmp/$f"; fi; done
             git fetch -q origin main && git reset -q --hard origin/main
-            for f in state.json fj_state.json; do [ -f "/tmp/$f" ] && cp "/tmp/$f" "$f" && git add "$f"; done
+            for f in state.json fj_state.json; do if [ -f "/tmp/$f" ]; then cp "/tmp/$f" "$f"; git add "$f"; fi; done
             git diff --cached --quiet && exit 0
             git commit -q -m "Kalender-Zustand aktualisiert"
           done
