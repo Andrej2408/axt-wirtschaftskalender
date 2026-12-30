@@ -119,11 +119,6 @@ def post(item) -> None:
 
 def main() -> None:
     s = load_state()
-    if not WEBHOOK:
-        print("[Radar] DISCORD_WEBHOOK_FJ fehlt – News Radar ist aus.")
-        s["status"] = "kein Webhook hinterlegt"
-        save_state(s)
-        return
     try:
         items = fetch_items()
     except Exception as exc:
@@ -132,6 +127,13 @@ def main() -> None:
         save_state(s)
         return
 
+    if not WEBHOOK:                                   # Feed pruefen, aber nichts posten
+        print(f"[Radar] DISCORD_WEBHOOK_FJ fehlt – Feed ok ({len(items)} Meldungen), nichts gepostet.")
+        s["status"] = f"kein Webhook hinterlegt – Feed ok, {len(items)} Meldungen"
+        s["beispiel"] = [i["title"] for i in items[-3:]]
+        save_state(s)
+        return
+    s.pop("beispiel", None)
     seen = set(s["seen"])
     new = [i for i in items if i["id"] not in seen]
     s["status"] = f"ok – {len(items)} Meldungen im Feed"
