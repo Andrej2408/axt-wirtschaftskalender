@@ -4,7 +4,7 @@ on:
   schedule:
     - cron: "3-58/5 * * * *"     # Reserve: alle 5 Min (GitHub startet das oft nur sporadisch)
   repository_dispatch:           # Haupt-Takt: cron-job.org stoesst alle 5 Min an
-    types: [tick, daily_now, radar_test, radar_debug]       # daily_now = Tagesuebersicht sofort nachsenden
+    types: [tick, daily_now]       # daily_now = Tagesuebersicht sofort nachsenden
   workflow_dispatch:             # manuell starten = Testnachricht
     inputs:
       ping:
@@ -38,33 +38,20 @@ jobs:
           TEST_PING: ${{ github.event_name == 'workflow_dispatch' && inputs.ping }}
           FORCE_DAILY: ${{ github.event.action == 'daily_now' }}
 
-      - name: News Radar (FinancialJuice)
-        if: github.event_name != 'workflow_dispatch'
-        continue-on-error: true
-        run: python3 fj.py
-        env:
-          DISCORD_WEBHOOK_FJ: ${{ secrets.DISCORD_WEBHOOK_FJ }}
-          DEEPL_API_KEY: ${{ secrets.DEEPL_API_KEY }}
-          MYMEMORY_EMAIL: ${{ secrets.MYMEMORY_EMAIL }}
-          FJ_TEST: ${{ github.event.action == 'radar_test' }}
-          FJ_DEBUG: ${{ github.event.action == 'radar_debug' }}
-          NEWS_ROLE_ID: ${{ secrets.NEWS_ROLE_ID }}
-          LOGO_URL: ${{ secrets.LOGO_URL }}
-
       - name: Zustand speichern
         if: always()
         run: |
           git config user.name "axt-news-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for f in state.json fj_state.json fj_debug.txt; do if [ -f "$f" ]; then git add "$f"; fi; done
+          for f in state.json; do if [ -f "$f" ]; then git add "$f"; fi; done
           git diff --cached --quiet && exit 0
           git commit -q -m "Kalender-Zustand aktualisiert"
           for i in 1 2 3; do
             git push -q && exit 0
             # Push abgelehnt (anderer Commit dazwischen): auf neuesten Stand setzen, eigenen Zustand behalten
-            for f in state.json fj_state.json; do if [ -f "$f" ]; then cp "$f" "/tmp/$f"; fi; done
+            for f in state.json; do if [ -f "$f" ]; then cp "$f" "/tmp/$f"; fi; done
             git fetch -q origin main && git reset -q --hard origin/main
-            for f in state.json fj_state.json; do if [ -f "/tmp/$f" ]; then cp "/tmp/$f" "$f"; git add "$f"; fi; done
+            for f in state.json; do if [ -f "/tmp/$f" ]; then cp "/tmp/$f" "$f"; git add "$f"; fi; done
             git diff --cached --quiet && exit 0
             git commit -q -m "Kalender-Zustand aktualisiert"
           done

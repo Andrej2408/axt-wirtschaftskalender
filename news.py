@@ -89,13 +89,9 @@ def http_get_json(url: str):
         return None
 
 
-ALL_RED = {}                       # alle High-Impact-Termine (jede Waehrung) fuer den News Radar
-
-
 def fetch_events():
     """Laedt diese + naechste Woche, filtert Red Folder. None = Fehler."""
     merged, ok = {}, False
-    ALL_RED.clear()
     for url in FF_URLS:
         raw = http_get_json(url)
         if raw is None:
@@ -103,9 +99,6 @@ def fetch_events():
         ok = True
         for e in raw:
             holiday = e.get("impact") == "Holiday"
-            if e.get("impact") == "High" and e.get("date"):
-                ALL_RED[f'{e.get("country")}|{e.get("title")}|{e["date"]}'] = {
-                    "country": e.get("country", ""), "title": e.get("title", ""), "date": e["date"]}
             if e.get("country") not in NEWS_CURRENCIES:
                 continue
             if not (e.get("impact") in NEWS_IMPACTS or (holiday and SHOW_BANK_HOLIDAYS)):
@@ -271,7 +264,6 @@ def main() -> None:
         fresh = fetch_events()
         if fresh is not None:
             s["events"] = fresh
-            s["all_red"] = sorted(ALL_RED.values(), key=lambda x: x["date"])
             print(f"[Feed] {len(fresh)} Red-Folder-Termine geladen.")
         s["feed_fetched"] = now.isoformat()
     events = s["events"]
