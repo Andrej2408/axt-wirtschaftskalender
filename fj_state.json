@@ -104,5 +104,6 @@
  "initialized": true,
  "status": "ok – 100 Meldungen im Feed",
  "beispiel_de": "Die japanischen Währungsinterventionen beliefen sich vom 27. November bis zum 28. Dezember auf 0 Yen – Finanzministerium [MyMemory]",
- "uebersetzung_getestet": true
+ "uebersetzung_getestet": true,
+ "letzter_test": "SNB Interest Rate Probabilities"
 }
