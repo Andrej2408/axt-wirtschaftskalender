@@ -283,6 +283,7 @@ def main() -> None:
         if week:
             post(weekly_embeds(week, now))
             s["weekly_date"] = today
+            save_state(s)
         else:
             print("[Woche] Noch keine Termine fuer die kommende Woche – neuer Versuch spaeter.")
 
@@ -293,6 +294,7 @@ def main() -> None:
         if todays:
             post(daily_embeds(todays, now))
         s["daily_date"] = today
+        save_state(s)
 
     # 3) Alert ca. 30 Min vor jeder Red-Folder-News
     for e in events:
@@ -302,6 +304,7 @@ def main() -> None:
         if timedelta(0) < lead <= timedelta(minutes=REMINDER_MINUTES) and e["key"] not in s["reminded"]:
             post([reminder_embed(e, now)])
             s["reminded"].append(e["key"])
+            save_state(s)                # sofort merken, damit nichts doppelt kommt
 
     save_state(s)
 

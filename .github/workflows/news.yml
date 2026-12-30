@@ -25,6 +25,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: main                # immer den neuesten Stand (inkl. state.json) holen
 
       - name: Kalender pruefen und posten
         run: python3 news.py
@@ -42,4 +44,15 @@ jobs:
           git config user.name "axt-news-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           [ -f state.json ] && git add state.json
-          git diff --cached --quiet || (git commit -m "Kalender-Zustand aktualisiert" && git push)
+          git diff --cached --quiet && exit 0
+          git commit -q -m "Kalender-Zustand aktualisiert"
+          for i in 1 2 3; do
+            git push -q && exit 0
+            # Push abgelehnt (anderer Commit dazwischen): auf neuesten Stand setzen, eigenen Zustand behalten
+            cp state.json /tmp/state.json
+            git fetch -q origin main && git reset -q --hard origin/main
+            cp /tmp/state.json state.json && git add state.json
+            git diff --cached --quiet && exit 0
+            git commit -q -m "Kalender-Zustand aktualisiert"
+          done
+          exit 1
