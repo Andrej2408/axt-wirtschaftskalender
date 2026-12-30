@@ -47,6 +47,7 @@ if _ROLE_RAW.strip() and not (17 <= len(ROLE_ID) <= 20):
     ROLE_ID = ""
 TEST_MODE = os.environ.get("TEST_MODE", "").lower() == "true"
 TEST_PING = os.environ.get("TEST_PING", "").lower() == "true"   # Test mit @News-Ping
+FORCE_DAILY = os.environ.get("FORCE_DAILY", "").lower() == "true"  # Tagesuebersicht sofort nachsenden
 
 FF_URLS = ["https://nfs.faireconomy.media/ff_calendar_thisweek.json",
            "https://nfs.faireconomy.media/ff_calendar_nextweek.json"]
@@ -285,8 +286,8 @@ def main() -> None:
         else:
             print("[Woche] Noch keine Termine fuer die kommende Woche – neuer Versuch spaeter.")
 
-    # 2) Tagesuebersicht 06:00
-    if s["daily_date"] != today and due(now, DAILY_TIME):
+    # 2) Tagesuebersicht 06:00 (oder sofort, wenn per "daily_now" angefordert)
+    if FORCE_DAILY or (s["daily_date"] != today and due(now, DAILY_TIME)):
         todays = [e for e in events if when(e).date() == now.date()
                   and (when(e) > now or is_holiday(e))]
         if todays:

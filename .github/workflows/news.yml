@@ -4,7 +4,7 @@ on:
   schedule:
     - cron: "3-58/5 * * * *"     # Reserve: alle 5 Min (GitHub startet das oft nur sporadisch)
   repository_dispatch:           # Haupt-Takt: cron-job.org stoesst alle 5 Min an
-    types: [tick]
+    types: [tick, daily_now]       # daily_now = Tagesuebersicht sofort nachsenden
   workflow_dispatch:             # manuell starten = Testnachricht
     inputs:
       ping:
@@ -34,6 +34,7 @@ jobs:
           LOGO_URL: ${{ secrets.LOGO_URL }}
           TEST_MODE: ${{ github.event_name == 'workflow_dispatch' }}
           TEST_PING: ${{ github.event_name == 'workflow_dispatch' && inputs.ping }}
+          FORCE_DAILY: ${{ github.event.action == 'daily_now' }}
 
       - name: Zustand speichern
         if: always()
