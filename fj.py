@@ -47,6 +47,8 @@ FEED_URL = os.environ.get("FJ_FEED_URL", "").strip() or "https://www.financialju
 # ------------------------------------------------------------
 WEBHOOK = os.environ.get("DISCORD_WEBHOOK_FJ", "").strip()
 DEEPL_KEY = os.environ.get("DEEPL_API_KEY", "").strip()
+MYMEMORY_EMAIL = os.environ.get("MYMEMORY_EMAIL", "").strip()   # optional: hebt das Tageslimit an
+TEST = os.environ.get("FJ_TEST", "").lower() == "true"
 ROLE_ID = re.sub(r"\D", "", os.environ.get("NEWS_ROLE_ID", ""))
 LOGO_URL = os.environ.get("LOGO_URL", "").strip()
 TZ = ZoneInfo("Europe/Berlin")
@@ -107,7 +109,10 @@ def translate(text: str):
         except Exception as exc:
             print(f"[Radar] DeepL-Fehler, nutze Ersatz: {exc}")
     try:                                           # 2) MyMemory (ohne Konto, mit Tageslimit)
-        q = urllib.parse.urlencode({"q": text[:480], "langpair": "en|de"})
+        params = {"q": text[:480], "langpair": "en|de"}
+        if MYMEMORY_EMAIL:
+            params["de"] = MYMEMORY_EMAIL
+        q = urllib.parse.urlencode(params)
         req = urllib.request.Request(f"https://api.mymemory.translated.net/get?{q}",
                                      headers={"User-Agent": "AxT-NewsRadar/1.0"})
         with urllib.request.urlopen(req, timeout=15) as r:
@@ -120,8 +125,8 @@ def translate(text: str):
     return text, None                              # 3) Original, wenn nichts klappt
 
 
-def post(item) -> None:
-    ping = PING_ROLE and ROLE_ID
+def post(item, test: bool = False) -> None:
+    ping = PING_ROLE and ROLE_ID and not test
     de, engine = translate(item["title"])
     desc = f"**{de[:3000]}**"
     if engine and SHOW_ORIGINAL and de.strip().lower() != item["title"].strip().lower():
@@ -130,7 +135,7 @@ def post(item) -> None:
     if engine:
         foot += f" · maschinell übersetzt ({engine})"
     em = {
-        "title": "📡  AxT News Radar",
+        "title": "🧪  Test · AxT News Radar" if test else "📡  AxT News Radar",
         "description": desc,
         "color": COLOR,
         "footer": {"text": foot + " · Keine Anlageberatung"},
@@ -178,6 +183,15 @@ def main() -> None:
         save_state(s)
         return
     s.pop("beispiel", None)
+    if TEST:                                          # Testmeldung: neueste wichtige Meldung erneut zeigen
+        hits_all = [i for i in items if KEY_RE.search(i["title"])]
+        pick = (hits_all or items)[-1:]
+        for i in pick:
+            post(i, test=True)
+        print(f"[Radar] Testmeldung gesendet: {pick[0]['title'] if pick else '-'}")
+        s["letzter_test"] = pick[0]["title"] if pick else ""
+        save_state(s)
+        return
     seen = set(s["seen"])
     new = [i for i in items if i["id"] not in seen]
     s["status"] = f"ok – {len(items)} Meldungen im Feed"
